@@ -2,7 +2,7 @@
  * Registro rápido de cobros. Funciona sin conexión: todo se guarda primero en el
  * iPhone y se envía a la hoja de Google cuando hay Internet. Sin datos de pacientes. */
 'use strict';
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const PAGOS = [['Efectivo', 'Efectivo'], ['Tarjeta', 'Tarjeta'], ['Transferencia/Bizum', 'Transf. / Bizum']];
 const TARIFAS_INICIALES = [
   { nombre: 'Quiropodia', precio: 30 }, { nombre: 'Quiropodia diabético', precio: 26 },
@@ -147,7 +147,8 @@ function pintarHoy() {
       <div class="s">${esc(o.lineas.map((l) => (l.cantidad > 1 ? l.cantidad + ' × ' : '') + l.servicio).join(' + '))}<small>${o.pago === 'Transferencia/Bizum' ? 'Transf./Bizum' : o.pago}${o.factura ? ' · con factura' : ''}</small></div>
       <div><div class="i">${eur(totalLineas(o.lineas))}</div><div class="st">${o.v === o.sv ? '✓ enviado' : '⏳ pendiente'}</div></div></div>`).join('')
     : '<div class="vacio">Sin cobros este día</div>'}
-    ${ops.length ? '<div class="peq" style="margin-top:8px">Toca un cobro para corregirlo o eliminarlo.</div>' : ''}</div>`;
+    ${ops.length ? '<div class="peq" style="margin-top:8px">Toca un cobro para corregirlo o eliminarlo.</div>' : ''}</div>
+  ${ops.length || cierreVivo ? `<button class="btn rojo" onclick="App.borrarDia()">Borrar todos los cobros de este día</button>` : ''}`;
   $('v-hoy').innerHTML = html;
 }
 
@@ -343,6 +344,21 @@ const App = {
       toast('Cobro eliminado', () => { o.eliminada = false; o.v++; guardarEstado(); pintar(); sincronizar(false); });
     }, 'Eliminar');
   },
+  borrarDia() {
+    const f = S.diaVista, r = resumen(f), ops = opsDelDia(f);
+    confirmar('¿Borrar todo el ' + fechaBonita(f) + '?',
+      `Se eliminarán <b>${ops.length} cobros</b> (${r.pacientes} pacientes · ${eur(r.total)})${S.cierres[f] && !S.cierres[f].anulado ? ' y el cierre de caja' : ''}, también de la hoja de Google.<br><br>Útil para borrar pruebas. Durante unos segundos podrás deshacerlo.`, () => {
+        const antes = ops.map((o) => o.id), cierrePrevio = S.cierres[f] ? { ...S.cierres[f] } : null;
+        ops.forEach((o) => { o.eliminada = true; o.v++; });
+        if (S.cierres[f] && !S.cierres[f].anulado) { S.cierres[f].anulado = true; S.cierres[f].v++; }
+        guardarEstado(); pintar(); sincronizar(false);
+        toast('Día borrado (' + antes.length + ' cobros)', () => {
+          antes.forEach((id) => { const o = S.ops[id]; o.eliminada = false; o.v++; });
+          if (cierrePrevio && S.cierres[f]) { S.cierres[f].anulado = false; S.cierres[f].v++; }
+          guardarEstado(); pintar(); sincronizar(false); toast('Recuperado');
+        });
+      }, 'Borrar todo');
+  },
   dia(n) { const f = sumaDias(S.diaVista, n); if (f > hoyStr()) return; S.diaVista = f; pintarHoy(); sincronizar(false); },
   anadirEnDia() { S.ticket = nuevoTicket(S.diaVista); App.ir('cobrar'); },
   volverAHoy() { S.ticket = nuevoTicket(); pintarTicket(); },
@@ -353,7 +369,7 @@ const App = {
        <p class="peq">Efectivo ${eur(r.pago['Efectivo'])} · Tarjeta ${eur(r.pago['Tarjeta'])} · Transf./Bizum ${eur(r.pago['Transferencia/Bizum'])}</p>
        <p>¿Coincide con los pacientes de la agenda?</p>`, () => {
         const prev = S.cierres[f];
-        S.cierres[f] = { fecha: f, hora: horaStr(), pacientes: r.pacientes, total: Math.round(r.total * 100) / 100, v: (prev ? prev.v : 0) + 1, sv: prev ? prev.sv : 0 };
+        S.cierres[f] = { anulado: false, fecha: f, hora: horaStr(), pacientes: r.pacientes, total: Math.round(r.total * 100) / 100, v: (prev ? prev.v : 0) + 1, sv: prev ? prev.sv : 0 };
         guardarEstado(); pintar(); sincronizar(false);
         hecho('Caja cerrada', r.pacientes + ' pacientes · ' + eur(r.total));
       }, 'Sí, cerrar caja');
