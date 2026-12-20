@@ -1,5 +1,5 @@
 /* Caja Clínica · service worker: permite abrir la app sin conexión. */
-const CACHE = 'caja-clinica-v1.1.0';
+const CACHE = 'caja-clinica-v1.2.0';
 const FICHEROS = ['./', 'index.html', 'app.js', 'manifest.webmanifest', 'icono-180.png', 'icono-192.png', 'icono-512.png'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FICHEROS)).then(() => self.skipWaiting()));

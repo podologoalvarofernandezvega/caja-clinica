@@ -55,6 +55,11 @@ main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
 .seg{flex:1;height:50px;border-radius:12px;background:var(--bg);font-weight:600;font-size:15px;border:2px solid transparent}
 .seg.on{background:var(--teal);color:#fff}
 .fac{flex:0 0 112px}
+#pagos .seg{font-size:14px;padding:0 4px}
+.seg.pend.on{background:#C77700}
+.chips{flex-wrap:wrap;gap:6px;margin-top:8px}
+.chip{border-radius:16px;background:var(--bg);padding:8px 12px;font-size:14px;border:1px solid #D5DCDE}
+.chip.on{background:#FFF0D6;border-color:#C77700;color:#7A4A00;font-weight:600}
 .fac.on{background:#7B4BB7}
 #guardar{width:100%;height:60px;margin-top:10px;border-radius:14px;background:var(--ok);color:#fff;font-size:20px;font-weight:700}
 #guardar:disabled{background:#B8C4C7}
@@ -101,7 +106,7 @@ input[type=text],input[type=url]{width:100%;height:46px;border-radius:10px;borde
 #hecho .c{font-size:84px;line-height:1}
 #hecho .a{font-size:30px;font-weight:800;margin-top:8px}
 #hecho .b{font-size:17px;opacity:.9;margin-top:4px}
-#toast{position:fixed;left:12px;right:12px;bottom:calc(84px + var(--sb));background:#22313A;color:#fff;border-radius:12px;padding:12px 14px;display:none;align-items:center;justify-content:space-between;z-index:25;font-size:15px}
+#toast{position:fixed;left:12px;right:12px;top:calc(var(--st) + 74px);background:#22313A;color:#fff;border-radius:12px;padding:12px 14px;display:none;align-items:center;justify-content:space-between;z-index:25;font-size:15px}
 #toast.on{display:flex}
 #toast button{color:#8FE3F0;font-weight:700;padding:6px 8px}
 dialog{border:0;border-radius:16px;padding:18px;width:min(92vw,380px);box-shadow:0 10px 40px rgba(0,0,0,.3)}
@@ -123,6 +128,7 @@ dialog h3{margin:0 0 8px}
       <div id="panel">
         <div id="ticket"></div>
         <div class="fila" id="pagos"></div>
+        <div class="fila chips" id="pagadores" style="display:none"></div>
         <div class="fila">
           <button class="seg fac" id="fac" onclick="App.toggleFactura()">Factura: No</button>
           <button class="seg" id="borrar-ticket" onclick="App.vaciar()">Vaciar</button>
