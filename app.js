@@ -2,7 +2,7 @@
  * Registro rápido de cobros. Funciona sin conexión: todo se guarda primero en el
  * iPhone y se envía a la hoja de Google cuando hay Internet. Sin datos de pacientes. */
 'use strict';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const PAGOS = [['Efectivo', 'Efectivo'], ['Tarjeta', 'Tarjeta'], ['Transferencia/Bizum', 'Transf. / Bizum'], ['Pendiente', 'Pendiente']];
 const CANALES_INICIALES = ['Familia o amigo', 'Boca a boca (otro paciente)', 'Google o internet', 'Pasaba por delante', 'Médico o enfermera',
   'Otro profesional (fisio, peluquera…)', 'Residencia o domicilio', 'Peregrino', 'Redes sociales', 'Otro'];
@@ -43,6 +43,11 @@ const S = {
   ultimoPago: leer('ultimoPago', 'Efectivo'),
   servidorDia: leer('servidorDia', null),
   ultimaSync: leer('ultimaSync', null),
+  mat: leer('mat', null),
+  movs: leer('movs', {}),
+  pedidosMat: leer('pedidosMat', {}),
+  ajustesMat: leer('ajustesMat', {}),
+  matFiltro: 'pedir', matBuscar: '', matInventario: false, recibir: null, matError: null,
   error: null,
   sincronizando: false,
   vista: 'cobrar',
@@ -78,7 +83,7 @@ function resumen(fecha) {
   });
   return r;
 }
-const pendientes = () => Object.values(S.ops).filter((o) => o.v !== o.sv).length + Object.values(S.cierres).filter((c) => c.v !== c.sv).length;
+const pendientes = () => Object.values(S.ops).filter((o) => o.v !== o.sv).length + Object.values(S.cierres).filter((c) => c.v !== c.sv).length + pendientesMat();
 
 /* ---------- pintar ---------- */
 function pintarCabecera() {
@@ -223,20 +228,21 @@ function pintar() {
   if (S.vista === 'cobrar') pintarTicket();
   if (S.vista === 'hoy') pintarHoy();
   if (S.vista === 'ajustes') pintarAjustes();
+  if (S.vista === 'material') pintarMaterial();
 }
 
 /* ---------- teclado numérico ---------- */
 let KB = null;
-function kbAbrir(titulo, valor, cb) {
+function kbAbrir(titulo, valor, cb, sufijo) {
   clearTimeout(toastT); $('toast').className = '';
-  KB = { txt: valor != null ? String(valor).replace('.', ',') : '', cb, nuevo: true };
+  KB = { txt: valor != null ? String(valor).replace('.', ',') : '', cb, nuevo: true, sufijo: sufijo || ' €' };
   $('kb-t').textContent = titulo;
   const teclas = ['1', '2', '3', '4', '5', '6', '7', '8', '9', ',', '0', '⌫'];
   $('kb-g').innerHTML = teclas.map((t) => `<button onclick="App.kbTecla('${t}')">${t}</button>`).join('') +
     '<button onclick="App.kbCerrar()" style="font-size:17px">Cancelar</button><button class="okk" style="grid-column:span 2" onclick="App.kbOk()">OK</button>';
   kbPintar(); $('kb').className = 'on';
 }
-function kbPintar() { $('kb-v').textContent = (KB.txt || '0') + ' €'; }
+function kbPintar() { $('kb-v').textContent = (KB.txt || '0') + KB.sufijo; }
 
 /* ---------- confirmación ---------- */
 let toastT = null;
@@ -266,18 +272,34 @@ async function sincronizar(manual) {
   if (!navigator.onLine) { pintar(); if (manual) toast('Sin conexión: se enviará cuando vuelva Internet'); return; }
   const ops = Object.values(S.ops).filter((o) => o.v !== o.sv).slice(0, 60);
   const cierres = Object.values(S.cierres).filter((c) => c.v !== c.sv);
+  const movs = Object.values(S.movs).filter((m) => m.v !== m.sv).slice(0, 200);
+  const pedidos = Object.values(S.pedidosMat).filter((p) => p.v !== p.sv);
+  const ajustes = Object.values(S.ajustesMat).filter((a) => a.v !== a.sv);
+  const pideMat = S.vista === 'material' || !S.mat || movs.length + pedidos.length + ajustes.length > 0;
   S.sincronizando = true; pintarCabecera();
   try {
     const res = await fetch(S.cfg.url, {
       method: 'POST', redirect: 'follow',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'sync', key: S.cfg.key, ops: ops.map(opParaEnviar), cierres, fechaResumen: S.vista === 'hoy' ? S.diaVista : hoyStr() }),
+      body: JSON.stringify({ action: 'sync', key: S.cfg.key, ops: ops.map(opParaEnviar), cierres, fechaResumen: S.vista === 'hoy' ? S.diaVista : hoyStr(),
+        movs: movs.map((m) => ({ id: m.id, v: m.v, fecha: m.fecha, prod: m.prod, nombre: m.nombre, tipo: m.tipo, cant: m.cant, eliminada: !!m.eliminada })),
+        pedidos: pedidos.map((p) => ({ id: p.id, v: p.v, fecha: p.fecha, prov: p.prov, num: p.num, total: p.total, promo: p.promo, eliminada: !!p.eliminada, lineas: p.lineas })),
+        ajustes: ajustes.map((a) => ({ prod: a.prod, v: a.v, min: a.min, obj: a.obj })), material: pideMat }),
     });
     const j = await res.json();
     if (!j.ok) throw new Error(j.error || 'Error del servidor');
     (j.ops || []).forEach((x) => { const o = S.ops[x.id]; if (o && o.v === x.v) o.sv = x.v; });
     (j.cierres || []).forEach((x) => { const c = S.cierres[x.fecha]; if (c && c.v === x.v) c.sv = x.v; });
     if (j.dia) S.servidorDia = j.dia;
+    (j.movs || []).forEach((x) => { const m = S.movs[x.id]; if (m && m.v === x.v) m.sv = x.v; });
+    (j.pedidos || []).forEach((x) => { const p = S.pedidosMat[x.id]; if (p && p.v === x.v) p.sv = x.v; });
+    (j.ajustes || []).forEach((x) => { const a = S.ajustesMat[x.prod]; if (a && a.v === x.v) a.sv = x.v; });
+    if (j.material && j.material.ok) {
+      S.mat = j.material; S.matError = null;
+      // lo ya enviado está incluido en la foto del servidor: se limpia del iPhone
+      [S.movs, S.pedidosMat, S.ajustesMat].forEach((o) => Object.keys(o).forEach((k) => { if (o[k].v === o[k].sv) delete o[k]; }));
+    } else if (j.material) S.matError = j.material.error;
+    guardarMat();
     S.ultimaSync = Date.now(); S.error = null;
     guardarEstado();
     S.sincronizando = false;
@@ -310,13 +332,289 @@ async function actualizarTarifas(manual) {
   } catch (e) { if (manual) toast('No se pudieron leer las tarifas: ' + (e.message || e)); return false; }
 }
 
+
+/* ====================== MATERIAL ====================== */
+/* ---------- Material: lógica de reposición (idéntica en la app y en el servidor) ---------- */
+var MAT_PRIO = { 'Agotado': 0, 'Pedir': 1, 'Pronto': 2, 'OK': 5, 'Sin mínimo': 7, 'Sin contar': 8, 'Inactivo': 9 };
+/** p: {stock, min, obj, consumo (unidades/mes o null), contado, activo, precio}. Devuelve estado, cantidad a pedir e importe. */
+function matEstado(p) {
+  var min = (p.min === '' || p.min === null || p.min === undefined) ? null : Number(p.min);
+  var obj = (p.obj === '' || p.obj === null || p.obj === undefined) ? null : Number(p.obj);
+  var c = p.consumo > 0 ? Number(p.consumo) : 0;
+  var e;
+  if (!p.activo) e = 'Inactivo';
+  else if (!p.contado) e = 'Sin contar';
+  else if (min === null) e = 'Sin mínimo';
+  else if (p.stock <= 0) e = 'Agotado';
+  else if (p.stock <= min) e = 'Pedir';
+  else if (c && p.stock - min <= c * 1.5) e = 'Pronto'; // llegará al mínimo en unas 6 semanas
+  else e = 'OK';
+  var cant = 0;
+  if (MAT_PRIO[e] <= 2) {
+    var objetivo = Math.max(obj !== null ? obj : Math.max(min * 2, 1), c ? min + c * 2 : 0); // cubrir unos 2 meses por encima del mínimo
+    cant = Math.max(1, Math.ceil(objetivo - p.stock - 1e-9));
+  }
+  return { estado: e, prio: MAT_PRIO[e], cantidad: cant, importe: Math.round(cant * (Number(p.precio) || 0) * 100) / 100,
+    cobertura: c ? Math.round(p.stock / c * 10) / 10 : null };
+}
+function matDias(desde, hasta) {
+  var a = desde.split('-').map(Number), b = hasta.split('-').map(Number);
+  return Math.round((Date.UTC(b[0], b[1] - 1, b[2]) - Date.UTC(a[0], a[1] - 1, a[2])) / 864e5);
+}
+/** Próxima promoción (en curso o futura) que aplica a un proveedor ('' = cualquiera). */
+function matPromo(promos, prov, hoy) {
+  var mejor = null;
+  (promos || []).forEach(function (x) {
+    if (!x.desde) return;
+    var hasta = x.hasta || x.desde;
+    if (hasta < hoy) return;
+    if (prov && x.prov && x.prov !== 'Todos' && x.prov !== prov) return;
+    var dias = Math.max(0, matDias(hoy, x.desde));
+    if (!mejor || dias < mejor.dias) mejor = { nombre: x.nombre, desde: x.desde, hasta: hasta, prov: x.prov, nota: x.nota || '', dias: dias };
+  });
+  return mejor;
+}
+function matEur(n) { return (Math.round((n || 0) * 100) / 100).toFixed(2).replace('.', ',').replace(/,00$/, '') + ' €'; }
+/** Agrupa lo pendiente por proveedor y da una recomendación para cada uno. prods ya llevan su matEstado en p.r */
+function matGrupos(prods, provs, promos, hoy) {
+  var g = {}, orden = [];
+  prods.forEach(function (p) {
+    if (p.r.prio > 2) return;
+    var k = p.prov || 'Sin proveedor';
+    if (!g[k]) { g[k] = { prov: k, items: [], nNec: 0, agotados: 0, impNec: 0, impTot: 0 }; orden.push(k); }
+    var x = g[k];
+    x.items.push(p);
+    x.impTot += p.r.importe;
+    if (p.r.prio <= 1) { x.nNec++; x.impNec += p.r.importe; }
+    if (p.r.prio === 0) x.agotados++;
+  });
+  return orden.map(function (k) {
+    var x = g[k], pv = (provs || []).filter(function (v) { return v.nombre === k; })[0] || {};
+    x.minimo = pv.minimo > 0 ? Number(pv.minimo) : null;
+    x.impTot = Math.round(x.impTot * 100) / 100; x.impNec = Math.round(x.impNec * 100) / 100;
+    x.falta = x.minimo ? Math.max(0, Math.round((x.minimo - x.impTot) * 100) / 100) : 0;
+    x.promo = matPromo(promos, k, hoy);
+    x.items.sort(function (a, b) { return a.r.prio - b.r.prio || a.nombre.localeCompare(b.nombre); });
+    var envio = x.minimo ? (x.falta ? ' Llevas ' + matEur(x.impTot) + ' de ' + matEur(x.minimo) + ' para el envío gratis.' : ' Llegas al envío gratis.') : '';
+    var aguanta = x.items.every(function (p) {
+      if (p.r.prio > 1) return true;
+      if (p.stock <= 0) return false;
+      return p.consumo > 0 ? (p.stock / p.consumo * 30.4) > (x.promo ? x.promo.dias : 0) + 7 : (x.promo ? x.promo.dias <= 14 : false);
+    });
+    if (x.agotados) {
+      x.nivel = 'urgente';
+      x.texto = 'Pide ya: hay ' + (x.agotados === 1 ? 'un producto agotado' : x.agotados + ' productos agotados') + '.' +
+        (x.falta ? ' Faltan ' + matEur(x.falta) + ' para el envío gratis: añade lo que vayas a gastar pronto o asume los portes.' : envio);
+    } else if (x.nNec && x.promo && x.promo.dias <= 21 && aguanta) {
+      x.nivel = 'espera';
+      x.texto = (x.promo.dias ? 'Puedes esperar a «' + x.promo.nombre + '» (en ' + x.promo.dias + (x.promo.dias === 1 ? ' día' : ' días') + '): tienes reserva.' : '«' + x.promo.nombre + '» es ahora: buen momento para pedir.') + envio;
+    } else if (x.nNec && !x.falta) {
+      x.nivel = 'pedir';
+      x.texto = 'Haz el pedido: ' + matEur(x.impTot) + ' sin IVA.' + envio;
+    } else if (x.nNec) {
+      x.nivel = 'casi';
+      x.texto = 'Hay que reponer, pero aún no llegas al mínimo.' + envio + ' Tienes reserva: espera unos días o añade lo que gastarás pronto.';
+    } else {
+      x.nivel = 'nada';
+      x.texto = 'Nada urgente: entrará en el próximo pedido.' + (x.promo && x.promo.dias <= 30 ? ' Si aprovechas «' + x.promo.nombre + '», inclúyelo.' : '');
+    }
+    return x;
+  }).sort(function (a, b) { var o = { urgente: 0, pedir: 1, espera: 2, casi: 3, nada: 4 }; return o[a.nivel] - o[b.nivel]; });
+}
+/* ---------- fin de la lógica compartida ---------- */
+
+const MAT_CATS = ['Consumo frecuente', 'Esterilización', 'Cirugía', 'Instrumental', 'Extraordinario'];
+const MAT_CLASE = { 'Agotado': 'e0', 'Pedir': 'e1', 'Pronto': 'e2', 'OK': 'e5', 'Sin mínimo': 'e7', 'Sin contar': 'e8', 'Inactivo': 'e9' };
+const nuevoId = (pre) => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+/** Productos con el stock del servidor más los cambios de este iPhone que aún no se han enviado. */
+function matProductos() {
+  const base = (S.mat && S.mat.prods) || [];
+  const delta = {}, contadoLocal = {};
+  Object.values(S.movs).forEach((m) => {
+    if (m.v === m.sv) return;
+    if (!m.eliminada && !m.sv) { delta[m.prod] = (delta[m.prod] || 0) + m.cant; contadoLocal[m.prod] = true; }
+    if (m.eliminada && m.sv) delta[m.prod] = (delta[m.prod] || 0) - m.cant;
+  });
+  Object.values(S.pedidosMat).forEach((p) => {
+    if (p.v === p.sv) return;
+    const signo = !p.eliminada && !p.sv ? 1 : p.eliminada && p.sv ? -1 : 0;
+    if (signo) p.lineas.forEach((l) => { delta[l.prod] = (delta[l.prod] || 0) + signo * l.cant; contadoLocal[l.prod] = true; });
+  });
+  return base.map((p0) => {
+    const a = S.ajustesMat[p0.id];
+    const p = Object.assign({}, p0, a && a.v !== a.sv ? { min: a.min !== undefined ? a.min : p0.min, obj: a.obj !== undefined ? a.obj : p0.obj } : {});
+    p.stock = Math.round(((p0.stock || 0) + (delta[p.id] || 0)) * 100) / 100;
+    p.contado = p0.contado || !!contadoLocal[p.id];
+    p.r = matEstado(p);
+    return p;
+  });
+}
+function matGruposLocal(prods) { return matGrupos(prods, (S.mat && S.mat.provs) || [], (S.mat && S.mat.promos) || [], hoyStr()); }
+const pendientesMat = () => Object.values(S.movs).filter((m) => m.v !== m.sv).length + Object.values(S.pedidosMat).filter((p) => p.v !== p.sv).length +
+  Object.values(S.ajustesMat).filter((a) => a.v !== a.sv).length;
+function guardarMat() { escribir('movs', S.movs); escribir('pedidosMat', S.pedidosMat); escribir('ajustesMat', S.ajustesMat); escribir('mat', S.mat); }
+
+function pintarMaterial() {
+  const v = $('v-material');
+  if (!S.mat) {
+    v.innerHTML = `<div class="card"><h3>Material</h3><div class="vacio">${!S.cfg.url ? 'Conecta la app con la hoja en Ajustes.' : S.matError ? esc(S.matError) : 'Cargando el inventario…'}</div>
+      ${S.cfg.url ? '<button class="btn sec" onclick="App.sincronizar(true)">Cargar ahora</button>' : ''}
+      <div class="peq" style="margin-top:8px">Si es la primera vez, en la hoja ejecuta <b>Clínica › Instalar material y compras</b>.</div></div>`;
+    return;
+  }
+  if (S.recibir) return pintarRecibir();
+  const prods = matProductos(), grupos = matGruposLocal(prods), hoy = hoyStr();
+  const sinContar = prods.filter((p) => p.activo && !p.contado).length, activos = prods.filter((p) => p.activo).length;
+  const promo = matPromo(S.mat.promos, '', hoy);
+  let h = '';
+  if (sinContar) h += `<div class="aviso"><b>Recuento inicial:</b> llevas ${activos - sinContar} de ${activos} productos contados. Pulsa «Recuento» y escribe cuántas unidades de compra (cajas, botes, rollos…) tienes de cada uno.</div>`;
+  h += `<div class="card"><h3>Para pedir</h3>`;
+  if (promo && promo.dias <= 45) h += `<div class="promo">🏷 <b>${esc(promo.nombre)}</b> · ${fechaBonita(promo.desde)}${promo.dias ? ' · en ' + promo.dias + (promo.dias === 1 ? ' día' : ' días') : ' · <b>es ahora</b>'}${promo.nota ? '<small>' + esc(promo.nota) + '</small>' : ''}</div>`;
+  if (!grupos.length) h += `<div class="okmsg">Todo en orden: no hace falta pedir nada.</div>`;
+  grupos.forEach((g) => {
+    const pct = g.minimo ? Math.min(100, Math.round(g.impTot / g.minimo * 100)) : 100;
+    h += `<div class="grp n-${g.nivel}"><div class="kv"><b>${esc(g.prov)}</b><span>${g.items.length} ${g.items.length === 1 ? 'producto' : 'productos'} · ${eur(g.impTot)}</span></div>
+      ${g.minimo ? `<div class="barra"><i style="width:${pct}%"></i></div><div class="peq">${eur(g.impTot)} de ${eur(g.minimo)} sin IVA para el envío gratis</div>` : ''}
+      <div class="reco">${esc(g.texto)}</div>
+      <details><summary>Ver lista</summary>${g.items.map((p) => `<div class="kv"><span><i class="pt ${MAT_CLASE[p.r.estado]}"></i>${esc(p.nombre)}</span><b>${p.r.cantidad} · ${eur(p.r.importe)}</b></div>`).join('')}
+      <button class="btn sec" onclick="App.copiarPedido('${esc(g.prov)}')">Copiar la lista</button></details></div>`;
+  });
+  h += `<button class="btn" onclick="App.recibirPedido()">He recibido un pedido</button></div>`;
+  // lista de productos
+  const f = S.matFiltro || 'pedir', q = (S.matBuscar || '').toLowerCase();
+  const chips = [['pedir', 'Para pedir'], ['todos', 'Todos'], ...MAT_CATS.map((c) => [c, c === 'Consumo frecuente' ? 'Consumo' : c])];
+  let lista = prods.filter((p) => p.activo || f === 'todos');
+  if (q) lista = lista.filter((p) => (p.nombre + ' ' + p.prov + ' ' + p.formato).toLowerCase().includes(q));
+  else if (f === 'pedir') lista = lista.filter((p) => p.r.prio <= 2 || (S.matInventario && !p.contado));
+  else if (f !== 'todos') lista = lista.filter((p) => p.cat === f);
+  lista.sort((a, b) => (f === 'pedir' && !q ? a.r.prio - b.r.prio : MAT_CATS.indexOf(a.cat) - MAT_CATS.indexOf(b.cat)) || a.nombre.localeCompare(b.nombre));
+  h += `<div class="card"><div class="fila" style="margin-top:0"><input type="text" id="m-buscar" placeholder="Buscar producto…" value="${esc(S.matBuscar || '')}" oninput="App.matBuscar(this.value)">
+      <button class="seg rec ${S.matInventario ? 'on' : ''}" onclick="App.matInventario()">Recuento</button></div>
+    <div class="fila chips">${chips.map(([k, et]) => `<button class="chip ${f === k ? 'on' : ''}" onclick="App.matFiltro('${k}')">${esc(et)}</button>`).join('')}</div>
+    <div id="m-lista">${matLista(lista)}</div>
+    <div class="peq" style="margin-top:8px">${S.matInventario ? 'Toca el número para escribir cuántas unidades tienes.' : 'Pulsa «−» cuando termines una unidad (caja, bote, rollo…). Toca el nombre para ver o cambiar el mínimo.'} Los productos nuevos se añaden en la hoja, pestaña «Material».</div></div>`;
+  if (S.mat.gasto) h += `<div class="card"><h3>Gasto en material</h3><div class="kv"><span>Este mes</span><b>${eur(S.mat.gasto.mes)}</b></div>
+    <div class="kv"><span>Este año</span><b>${eur(S.mat.gasto.ano)}</b></div><div class="kv"><span>Media mensual (12 meses)</span><b>${eur(S.mat.gasto.media12)}</b></div>
+    <div class="peq">IVA incluido, por fecha de pedido. Detalle por proveedor y mes en la pestaña «Material · Gasto».</div></div>`;
+  v.innerHTML = h;
+}
+function matLista(lista) {
+  if (!lista.length) return '<div class="vacio">' + (S.matFiltro === 'pedir' || !S.matFiltro ? 'Nada pendiente de pedir.' : 'Sin productos') + '</div>';
+  return lista.map((p) => `<div class="mt"><div class="mn" onclick="App.matFicha('${p.id}')"><b>${esc(p.nombre)}</b><small>${esc(p.formato)} · ${esc(p.prov || 'sin proveedor')}${p.min !== '' && p.min !== null ? ' · mín. ' + p.min : ''}</small></div>
+    ${S.matInventario ? `<button class="pr ${p.contado ? '' : 'falta'}" onclick="App.matRecuento('${p.id}')">${p.contado ? p.stock : 'Contar'}</button>`
+      : `<span class="st ${MAT_CLASE[p.r.estado]}" title="${p.r.estado}">${p.contado ? p.stock : '?'}</span><button class="q" onclick="App.matSalida('${p.id}')" aria-label="Dar salida">−</button>`}</div>`).join('');
+}
+function pintarRecibir() {
+  const R = S.recibir, prods = matProductos();
+  const provs = [...new Set(prods.map((p) => p.prov).filter(Boolean))];
+  let lista = prods.filter((p) => p.activo && (R.todos || p.prov === R.prov));
+  lista.sort((a, b) => (R.lineas[b.id] ? 1 : 0) - (R.lineas[a.id] ? 1 : 0) || a.r.prio - b.r.prio || a.nombre.localeCompare(b.nombre));
+  const n = Object.values(R.lineas).filter((x) => x > 0).length;
+  const base = Object.entries(R.lineas).reduce((a, [id, c]) => { const p = prods.find((x) => x.id === id); return a + (p ? c * p.precio : 0); }, 0);
+  const promos = ((S.mat && S.mat.promos) || []).map((x) => x.nombre);
+  $('v-material').innerHTML = `<div class="card"><div class="dnav" style="margin:0 0 8px"><b>Pedido recibido</b><button class="lnk" onclick="App.cancelarRecibir()">Cancelar</button></div>
+    <div class="peq">Proveedor</div><div class="fila chips" style="margin-top:4px">${provs.map((pv) => `<button class="chip ${R.prov === pv ? 'on' : ''}" onclick="App.recibirProv('${esc(pv)}')">${esc(pv)}</button>`).join('')}</div>
+    <div class="peq" style="margin-top:10px">Marca lo que ha llegado (en unidades de compra). Ya vienen puestas las cantidades sugeridas.</div>
+    ${lista.map((p) => `<div class="mt"><div class="mn"><b>${esc(p.nombre)}</b><small>${esc(p.formato)} · ${eur(p.precio)} · tienes ${p.contado ? p.stock : '?'}</small></div>
+      <button class="q" onclick="App.recibirCant('${p.id}',-1)">−</button><span class="qv">${R.lineas[p.id] || 0}</span><button class="q" onclick="App.recibirCant('${p.id}',1)">+</button></div>`).join('') || '<div class="vacio">Sin productos de este proveedor</div>'}
+    <button class="lnk" onclick="App.recibirTodos()">${R.todos ? 'Ver solo este proveedor' : 'Ver productos de todos los proveedores'}</button>
+    <div class="kv" style="margin-top:8px"><span>Base estimada (precios de la hoja)</span><b>${eur(base)}</b></div>
+    <div class="fila"><button class="seg" onclick="App.recibirTotal()">${R.total ? 'Pagado: ' + eur(R.total) : 'Total pagado (opcional)'}</button></div>
+    <div class="peq" style="margin-top:8px">¿Promoción?</div><div class="fila chips" style="margin-top:4px">${['Ninguna', ...promos, 'Otra'].map((x) => `<button class="chip ${(R.promo || 'Ninguna') === x ? 'on' : ''}" onclick="App.recibirPromo('${esc(x)}')">${esc(x)}</button>`).join('')}</div>
+    <button class="btn verde" ${n ? '' : 'disabled style="opacity:.5"'} onclick="App.guardarRecibido()">Guardar pedido · ${n} ${n === 1 ? 'producto' : 'productos'}</button>
+    <div class="peq" style="margin-top:6px">Suma el stock y lo apunta en «Material · Pedidos». Si no pones el total, se estima con un 21 % de IVA; corrígelo luego con la factura.</div></div>`;
+}
+
+const AppMat = {
+  matFiltro(k) { S.matFiltro = k; pintarMaterial(); },
+  matBuscar(t) { S.matBuscar = t; const prods = matProductos(); const q = t.toLowerCase();
+    const l = prods.filter((p) => p.activo && (!q || (p.nombre + ' ' + p.prov + ' ' + p.formato).toLowerCase().includes(q)));
+    $('m-lista').innerHTML = matLista(q ? l : l.filter((p) => S.matFiltro === 'todos' || (S.matFiltro && S.matFiltro !== 'pedir' ? p.cat === S.matFiltro : p.r.prio <= 2))); },
+  matInventario() { S.matInventario = !S.matInventario; if (S.matInventario && (S.matFiltro || 'pedir') === 'pedir') S.matFiltro = 'todos'; pintarMaterial(); },
+  matSalida(id, n) {
+    const p = matProductos().find((x) => x.id === id); if (!p) return;
+    const m = { id: nuevoId('s'), fecha: hoyStr(), prod: id, nombre: p.nombre, tipo: 'Salida', cant: -(n || 1), v: 1, sv: 0 };
+    S.movs[m.id] = m; guardarMat(); pintarMaterial(); pintarCabecera();
+    const q = matProductos().find((x) => x.id === id);
+    toast(`${p.nombre}: quedan ${q.stock}${q.r.prio <= 1 ? ' · ' + q.r.estado.toLowerCase() : ''}`, () => { m.eliminada = true; m.v++; S.movs[m.id] = m; guardarMat(); pintarMaterial(); sincronizar(false); });
+    setTimeout(() => sincronizar(false), 1500);
+  },
+  matRecuento(id) {
+    const p = matProductos().find((x) => x.id === id); if (!p) return;
+    kbAbrir(p.nombre + ' · ¿cuántas tienes?', p.contado ? p.stock : null, (v) => {
+      const m = { id: nuevoId('r'), fecha: hoyStr(), prod: id, nombre: p.nombre, tipo: 'Recuento', cant: Math.round((v - (p.contado ? p.stock : 0)) * 100) / 100, v: 1, sv: 0 };
+      S.movs[m.id] = m; guardarMat(); pintarMaterial(); setTimeout(() => sincronizar(false), 800);
+    }, ' ud.');
+  },
+  matFicha(id) {
+    const p = matProductos().find((x) => x.id === id); if (!p) return;
+    $('dlg-t').textContent = p.nombre;
+    $('dlg-c').innerHTML = `<div class="peq">${esc(p.cat)} · ${esc(p.prov || 'sin proveedor')} · ${esc(p.formato)} · ${eur(p.precio)} sin IVA</div>
+      <div class="kv"><span>Stock</span><b>${p.contado ? p.stock : 'sin contar'}</b></div>
+      <div class="kv"><span>Estado</span><b>${p.r.estado}${p.r.cantidad ? ' · pedir ' + p.r.cantidad : ''}</b></div>
+      <div class="kv"><span>Consumo</span><b>${p.consumo ? String(p.consumo).replace('.', ',') + ' / mes' : 'aún sin datos'}</b></div>
+      ${p.r.cobertura !== null ? `<div class="kv"><span>Te dura</span><b>${String(p.r.cobertura).replace('.', ',')} meses</b></div>` : ''}
+      ${p.ultPed ? `<div class="kv"><span>Último pedido</span><b>${fechaBonita(p.ultPed)}</b></div>` : ''}
+      <div class="fila"><button class="btn sec" onclick="App.matCambiar('${id}','min')">Mínimo: ${p.min === '' || p.min === null ? '—' : p.min}</button>
+        <button class="btn sec" onclick="App.matCambiar('${id}','obj')">Pedir hasta: ${p.obj === '' || p.obj === null ? 'auto' : p.obj}</button></div>
+      <div class="fila"><button class="btn sec" onclick="$('dlg').close();App.matRecuento('${id}')">Recontar</button>
+        <button class="btn sec" onclick="$('dlg').close();App.matSalida('${id}')">Dar salida 1</button></div>
+      <p class="peq">Mínimo = cuándo avisar. Con 1 funciona como «dos cajas»: avisa al abrir la de reserva. «Pedir hasta» en auto = el doble del mínimo o dos meses de consumo.</p>`;
+    $('dlg-si').style.display = 'none'; $('dlg-no').textContent = 'Cerrar';
+    $('dlg-no').onclick = () => { $('dlg').close(); $('dlg-si').style.display = ''; $('dlg-no').textContent = 'Cancelar'; };
+    $('dlg').showModal();
+  },
+  matCambiar(id, campo) {
+    $('dlg').close(); $('dlg-si').style.display = ''; $('dlg-no').textContent = 'Cancelar';
+    const p = matProductos().find((x) => x.id === id);
+    kbAbrir(p.nombre + (campo === 'min' ? ' · mínimo (aviso)' : ' · pedir hasta (0 = auto)'), p[campo] === '' ? null : p[campo], (v) => {
+      const a = S.ajustesMat[id] || { prod: id, v: 0, sv: 0 };
+      a[campo] = campo === 'obj' && !v ? '' : v; a.v++; S.ajustesMat[id] = a;
+      if (S.mat) S.mat.prods.forEach((x) => { if (x.id === id) x[campo] = a[campo]; });
+      guardarMat(); pintarMaterial(); setTimeout(() => sincronizar(false), 800);
+    }, ' ud.');
+  },
+  copiarPedido(prov) {
+    const g = matGruposLocal(matProductos()).find((x) => x.prov === prov); if (!g) return;
+    const txt = 'Pedido ' + prov + ' (' + fechaBonita(hoyStr()) + ')\n' + g.items.map((p) => '- ' + p.r.cantidad + ' × ' + p.nombre + ' (' + p.formato + ')').join('\n') + '\nTotal estimado: ' + eur(g.impTot) + ' sin IVA';
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(() => toast('Lista copiada'), () => toast('No se pudo copiar'));
+  },
+  recibirPedido() {
+    const prods = matProductos(), g = matGruposLocal(prods)[0];
+    const prov = g ? g.prov : 'Herbitas', lineas = {};
+    prods.forEach((p) => { if (p.prov === prov && p.r.cantidad) lineas[p.id] = p.r.cantidad; });
+    const promo = matPromo((S.mat && S.mat.promos) || [], prov, hoyStr());
+    S.recibir = { prov, lineas, total: null, promo: promo && promo.dias === 0 ? promo.nombre : '', todos: false };
+    pintarMaterial(); document.querySelector('main').scrollTop = 0;
+  },
+  recibirProv(pv) { const prods = matProductos(); S.recibir.prov = pv; S.recibir.lineas = {};
+    prods.forEach((p) => { if (p.prov === pv && p.r.cantidad) S.recibir.lineas[p.id] = p.r.cantidad; }); pintarRecibir(); },
+  recibirTodos() { S.recibir.todos = !S.recibir.todos; pintarRecibir(); },
+  recibirCant(id, d) { const L = S.recibir.lineas; L[id] = Math.max(0, (L[id] || 0) + d); if (!L[id]) delete L[id]; pintarRecibir(); },
+  recibirTotal() { kbAbrir('Total pagado (IVA incluido)', S.recibir.total, (v) => { S.recibir.total = v || null; pintarRecibir(); }); },
+  recibirPromo(x) { S.recibir.promo = x === 'Ninguna' ? '' : x; pintarRecibir(); },
+  cancelarRecibir() { S.recibir = null; pintarMaterial(); },
+  guardarRecibido() {
+    const R = S.recibir, prods = matProductos();
+    const lineas = Object.entries(R.lineas).filter(([, c]) => c > 0).map(([id, c]) => { const p = prods.find((x) => x.id === id); return { prod: id, nombre: p.nombre, cant: c, precio: p.precio }; });
+    if (!lineas.length) return;
+    const p = { id: nuevoId('p'), fecha: hoyStr(), prov: R.prov, num: '', total: R.total || 0, promo: R.promo || '', lineas, v: 1, sv: 0 };
+    S.pedidosMat[p.id] = p; S.recibir = null; guardarMat();
+    hecho('Pedido guardado', lineas.length + ' productos · ' + R.prov);
+    pintarMaterial(); pintarCabecera(); setTimeout(() => sincronizar(false), 300);
+    toast('Pedido guardado', () => { p.eliminada = true; p.v++; S.pedidosMat[p.id] = p; guardarMat(); pintarMaterial(); sincronizar(false); });
+  },
+};
+
 /* ---------- acciones ---------- */
 const App = {
   ir(v) {
     S.vista = v; if (v !== 'ajustes') S.msgAjustes = '';
     document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
-    if (v === 'hoy') sincronizar(false);
+    if (v === 'hoy' || v === 'material') sincronizar(false);
+    if (v !== 'material') S.recibir = null;
     pintar();
   },
   anadir(i) {
@@ -466,6 +764,7 @@ const App = {
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nombre; a.click(); }
   },
 };
+Object.assign(App, AppMat);
 window.App = App;
 
 /* ---------- arranque ---------- */
