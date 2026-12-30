@@ -61,6 +61,13 @@ main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
 .chip{border-radius:16px;background:var(--bg);padding:8px 12px;font-size:14px;border:1px solid #D5DCDE}
 .chip.on{background:#FFF0D6;border-color:#C77700;color:#7A4A00;font-weight:600}
 .fac.on{background:#7B4BB7}
+.nuevo.on{background:#1D6FA5}
+.vac{flex:0 0 86px}
+#canales{margin-top:8px}
+#canales .cg{display:grid;grid-auto-flow:column;grid-template-rows:auto auto;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding:4px 0 2px;scrollbar-width:none}
+#canales .cg::-webkit-scrollbar{display:none}
+#canales .chip{white-space:nowrap;padding:8px 11px}
+#canales .chip.on{background:#E1EEF9;border-color:#1D6FA5;color:#13466B}
 #guardar{width:100%;height:60px;margin-top:10px;border-radius:14px;background:var(--ok);color:#fff;font-size:20px;font-weight:700}
 #guardar:disabled{background:#B8C4C7}
 nav{display:flex;background:var(--card);border-top:1px solid #DDE3E5;padding-bottom:var(--sb)}
@@ -131,8 +138,10 @@ dialog h3{margin:0 0 8px}
         <div class="fila chips" id="pagadores" style="display:none"></div>
         <div class="fila">
           <button class="seg fac" id="fac" onclick="App.toggleFactura()">Factura: No</button>
-          <button class="seg" id="borrar-ticket" onclick="App.vaciar()">Vaciar</button>
+          <button class="seg nuevo" id="nuevo" onclick="App.toggleNuevo()">Paciente nuevo</button>
+          <button class="seg vac" id="borrar-ticket" onclick="App.vaciar()">Vaciar</button>
         </div>
+        <div id="canales" style="display:none"></div>
         <button id="guardar" onclick="App.guardar()" disabled>Guardar</button>
       </div>
     </section>
