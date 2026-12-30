@@ -119,6 +119,21 @@ input[type=text],input[type=url]{width:100%;height:46px;border-radius:10px;borde
 dialog{border:0;border-radius:16px;padding:18px;width:min(92vw,380px);box-shadow:0 10px 40px rgba(0,0,0,.3)}
 dialog::backdrop{background:rgba(0,0,0,.35)}
 dialog h3{margin:0 0 8px}
+/* material */
+.promo{background:#F3EAFB;color:#4B2A73;border-radius:10px;padding:9px 12px;font-size:14px;margin-bottom:10px}
+.promo small{display:block;color:#6E5590;font-size:12px;margin-top:2px}
+.grp{border-radius:12px;padding:10px 12px;margin-bottom:10px;background:var(--bg);border-left:5px solid #9AA8AB}
+.grp.n-urgente{border-color:var(--err);background:#FDEDEB}.grp.n-pedir{border-color:var(--ok)}.grp.n-espera{border-color:#7B4BB7}.grp.n-casi{border-color:var(--warn)}
+.grp .reco{font-size:14px;margin-top:6px}
+.grp details summary{font-size:14px;color:var(--teal);font-weight:600;margin-top:6px;cursor:pointer}
+.barra{height:8px;border-radius:4px;background:#DDE3E5;overflow:hidden;margin:6px 0 2px}.barra i{display:block;height:100%;background:var(--ok)}
+.mt{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #EEF1F2}
+.mt .mn{flex:1;min-width:0}.mt .mn b{display:block;font-size:15px;font-weight:600}.mt .mn small{display:block;color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.st{min-width:40px;height:34px;line-height:34px;border-radius:10px;text-align:center;font-weight:800;font-size:16px;background:var(--bg)}
+.st.e0{background:#FBE0DC;color:var(--err)}.st.e1{background:#FFE9C7;color:#8A5200}.st.e2{background:#FFF6D9;color:#7A6000}.st.e5{background:#E3F4EA;color:#145C35}.st.e8{color:var(--mut)}
+.pt{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:#bbb}.pt.e0{background:var(--err)}.pt.e1{background:#E09000}.pt.e2{background:#E8C440}
+.seg.rec{flex:0 0 104px;height:46px}
+#m-buscar{flex:1}
 </style>
 </head>
 <body>
@@ -146,11 +161,13 @@ dialog h3{margin:0 0 8px}
       </div>
     </section>
     <section id="v-hoy" class="view"></section>
+    <section id="v-material" class="view"></section>
     <section id="v-ajustes" class="view"></section>
   </main>
   <nav>
     <button class="on" data-v="cobrar" onclick="App.ir('cobrar')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h3"/></svg>Cobrar</button>
     <button data-v="hoy" onclick="App.ir('hoy')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="5" width="16" height="16" rx="2"/><path d="M8 3v4M16 3v4M4 10h16M8 14h4"/></svg>Día y caja</button>
+    <button data-v="material" onclick="App.ir('material')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8M12 13v8"/></svg>Material</button>
     <button data-v="ajustes" onclick="App.ir('ajustes')"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Ajustes</button>
   </nav>
 </div>
