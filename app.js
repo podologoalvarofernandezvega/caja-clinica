@@ -2,8 +2,10 @@
  * Registro rápido de cobros. Funciona sin conexión: todo se guarda primero en el
  * iPhone y se envía a la hoja de Google cuando hay Internet. Sin datos de pacientes. */
 'use strict';
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const PAGOS = [['Efectivo', 'Efectivo'], ['Tarjeta', 'Tarjeta'], ['Transferencia/Bizum', 'Transf. / Bizum'], ['Pendiente', 'Pendiente']];
+const CANALES_INICIALES = ['Familia o amigo', 'Boca a boca (otro paciente)', 'Google o internet', 'Pasaba por delante', 'Médico o enfermera',
+  'Otro profesional (fisio, peluquera…)', 'Residencia o domicilio', 'Peregrino', 'Redes sociales', 'Otro'];
 const PAGADORES_INICIALES = ['Residencia San Francisco de Asís', 'Residencia Prazadiel', 'Residencia Catedral', 'Cosamai'];
 const etPago = (p) => (p === 'Transferencia/Bizum' ? 'Transf./Bizum' : p === 'Pendiente' ? 'Pendiente de cobro' : p);
 const TARIFAS_INICIALES = [
@@ -35,6 +37,7 @@ const S = {
   cfg: leer('cfg', { url: '', key: '' }),
   tarifas: leer('tarifas', TARIFAS_INICIALES),
   pagadores: leer('pagadores', PAGADORES_INICIALES),
+  canales: leer('canales', CANALES_INICIALES),
   ops: leer('ops', {}),
   cierres: leer('cierres', {}),
   ultimoPago: leer('ultimoPago', 'Efectivo'),
@@ -46,7 +49,7 @@ const S = {
   diaVista: hoyStr(),
   ticket: null,
 };
-function nuevoTicket(fecha) { return { lineas: [], pago: S.ultimoPago, factura: false, pagador: '', editId: null, fecha: fecha || null }; }
+function nuevoTicket(fecha) { return { lineas: [], pago: S.ultimoPago, factura: false, pagador: '', nuevo: false, canal: '', editId: null, fecha: fecha || null }; }
 S.ticket = nuevoTicket();
 function guardarEstado() {
   escribir('ops', S.ops); escribir('cierres', S.cierres); escribir('ultimoPago', S.ultimoPago);
@@ -65,12 +68,13 @@ function opsDelDia(fecha) {
   return Object.values(S.ops).filter((o) => o.fecha === fecha && !o.eliminada).sort((a, b) => (a.hora + a.id).localeCompare(b.hora + b.id));
 }
 function resumen(fecha) {
-  const r = { pacientes: 0, total: 0, factura: 0, pago: {} };
+  const r = { pacientes: 0, total: 0, factura: 0, nuevos: 0, pago: {} };
   PAGOS.forEach(([p]) => (r.pago[p] = 0));
   opsDelDia(fecha).forEach((o) => {
     const t = totalLineas(o.lineas);
     r.pacientes += pacientesOp(o); r.total += t; r.pago[o.pago] = (r.pago[o.pago] || 0) + t;
     if (o.factura) r.factura += t;
+    if (o.nuevo) r.nuevos++;
   });
   return r;
 }
@@ -109,6 +113,13 @@ function pintarTicket() {
   $('pagadores').style.display = T.pago === 'Pendiente' ? 'flex' : 'none';
   $('pagadores').innerHTML = T.pago === 'Pendiente' ? '<span class="peq" style="width:100%">¿Quién paga? (opcional)</span>' + S.pagadores.map((n, i) =>
     `<button class="chip ${T.pagador === n ? 'on' : ''}" onclick="App.pagador(${i})">${esc(n)}</button>`).join('') : '';
+  $('nuevo').className = 'seg nuevo' + (T.nuevo ? ' on' : '');
+  $('nuevo').textContent = T.nuevo ? 'Nuevo ✓' : 'Paciente nuevo';
+  const cv = $('canales'), scroll = cv.querySelector('.cg') ? cv.querySelector('.cg').scrollLeft : 0;
+  cv.style.display = T.nuevo ? 'block' : 'none';
+  cv.innerHTML = T.nuevo ? '<div class="peq">¿Cómo nos ha conocido? <span style="opacity:.7">(desliza →)</span></div><div class="cg">' + S.canales.map((n, i) =>
+    `<button class="chip ${T.canal === n ? 'on' : ''}" onclick="App.canal(${i})">${esc(n)}</button>`).join('') + '</div>' : '';
+  if (T.nuevo && scroll) cv.querySelector('.cg').scrollLeft = scroll;
   $('fac').className = 'seg fac' + (T.factura ? ' on' : '');
   $('fac').textContent = 'Factura: ' + (T.factura ? 'Sí' : 'No');
   const falta = T.lineas.some((l) => l.precio == null);
@@ -142,6 +153,7 @@ function pintarHoy() {
   <div class="card"><h3>Resumen del día</h3>
     <div class="kv"><span>Pacientes</span><b>${r.pacientes}</b></div>
     ${PAGOS.map(([p]) => `<div class="kv"><span>${etPago(p)}</span><b>${eur(r.pago[p])}</b></div>`).join('')}
+    <div class="kv"><span>Pacientes nuevos</span><b>${r.nuevos}</b></div>
     <div class="kv"><span>Con factura</span><b>${eur(r.factura)}</b></div>
     <div class="kv"><span>Sin factura</span><b>${eur(r.total - r.factura)}</b></div>
     <div class="kv tot"><span>Total</span><b>${eur(r.total)}</b></div>
@@ -155,12 +167,31 @@ function pintarHoy() {
   </div>
   <div class="card"><h3>Cobros (${ops.length})</h3>${ops.length ? ops.map((o) => `
     <div class="op" onclick="App.editar('${o.id}')"><div class="h">${o.hora}</div>
-      <div class="s">${esc(o.lineas.map((l) => (l.cantidad > 1 ? l.cantidad + ' × ' : '') + l.servicio).join(' + '))}<small>${o.pago === 'Pendiente' ? '<b style="color:#B06000">Pendiente de cobro</b>' : etPago(o.pago)}${o.pagador ? ' · ' + esc(o.pagador) : ''}${o.factura ? ' · con factura' : ''}${o.pago !== 'Pendiente' && o.fechaCobro && o.fechaCobro !== o.fecha ? ' · cobrado el ' + fechaBonita(o.fechaCobro) : ''}</small></div>
+      <div class="s">${esc(o.lineas.map((l) => (l.cantidad > 1 ? l.cantidad + ' × ' : '') + l.servicio).join(' + '))}<small>${o.pago === 'Pendiente' ? '<b style="color:#B06000">Pendiente de cobro</b>' : etPago(o.pago)}${o.pagador ? ' · ' + esc(o.pagador) : ''}${o.factura ? ' · con factura' : ''}${o.nuevo ? ' · <b style="color:#1D6FA5">nuevo</b> (' + esc(o.canal || 'sin indicar') + ')' : ''}${o.pago !== 'Pendiente' && o.fechaCobro && o.fechaCobro !== o.fecha ? ' · cobrado el ' + fechaBonita(o.fechaCobro) : ''}</small></div>
       <div><div class="i">${eur(totalLineas(o.lineas))}</div><div class="st">${o.v === o.sv ? '✓ enviado' : '⏳ pendiente'}</div></div></div>`).join('')
     : '<div class="vacio">Sin cobros este día</div>'}
     ${ops.length ? '<div class="peq" style="margin-top:8px">Toca un cobro para corregirlo o eliminarlo.</div>' : ''}</div>
   ${ops.length || cierreVivo ? `<button class="btn rojo" onclick="App.borrarDia()">Borrar todos los cobros de este día</button>` : ''}`;
+  html += tarjetaNuevosMes(f);
   $('v-hoy').innerHTML = html;
+}
+
+/** Pacientes nuevos del mes del día que se está viendo, por cómo nos conocieron (cobros guardados en este iPhone). */
+function tarjetaNuevosMes(f) {
+  const mes = f.slice(0, 7), por = {};
+  let n = 0, imp = 0;
+  Object.values(S.ops).forEach((o) => {
+    if (o.eliminada || !o.nuevo || o.fecha.slice(0, 7) !== mes) return;
+    const c = o.canal || 'Sin indicar', t = totalLineas(o.lineas);
+    por[c] = por[c] || { n: 0, imp: 0 }; por[c].n++; por[c].imp += t; n++; imp += t;
+  });
+  const [y, m] = mes.split('-').map(Number);
+  if (!n) return `<div class="card"><h3>Pacientes nuevos · ${MESES[m - 1]} ${y}</h3><div class="vacio">Aún no hay pacientes nuevos este mes</div></div>`;
+  const filas = Object.entries(por).sort((a, b) => b[1].n - a[1].n || b[1].imp - a[1].imp);
+  return `<div class="card"><h3>Pacientes nuevos · ${MESES[m - 1]} ${y} (${n})</h3>${filas.map(([c, x]) =>
+    `<div class="kv"><span>${esc(c)}</span><b>${x.n} · ${eur(x.imp)}</b></div>`).join('')}
+    <div class="kv tot"><span>Total</span><b>${n} · ${eur(imp)}</b></div>
+    <div class="peq" style="margin-top:6px">Importe de la primera visita. El detalle de todo el año está en la pestaña «Captación» de la hoja.</div></div>`;
 }
 
 function pintarAjustes() {
@@ -261,7 +292,7 @@ async function sincronizar(manual) {
 }
 function opParaEnviar(o) {
   return { id: o.id, v: o.v, fecha: o.fecha, hora: o.hora, pago: o.pago, factura: !!o.factura, eliminada: !!o.eliminada,
-    pagador: o.pagador || '', fechaCobro: o.pago === 'Pendiente' ? '' : (o.fechaCobro || o.fecha),
+    pagador: o.pagador || '', nuevo: !!o.nuevo, canal: o.nuevo ? (o.canal || 'Sin indicar') : '', fechaCobro: o.pago === 'Pendiente' ? '' : (o.fechaCobro || o.fecha),
     lineas: o.lineas.map((l) => ({ servicio: l.servicio, cantidad: l.cantidad, precio: l.precio })) };
 }
 async function actualizarTarifas(manual) {
@@ -272,6 +303,7 @@ async function actualizarTarifas(manual) {
     if (!j.ok) throw new Error(j.error);
     if (Array.isArray(j.servicios) && j.servicios.length) { S.tarifas = j.servicios; escribir('tarifas', S.tarifas); }
     if (Array.isArray(j.pagadores)) { S.pagadores = j.pagadores; escribir('pagadores', S.pagadores); }
+    if (Array.isArray(j.canales) && j.canales.length) { S.canales = j.canales; escribir('canales', S.canales); }
     if (manual) toast('Tarifas actualizadas (' + S.tarifas.length + ' servicios)');
     pintar();
     return true;
@@ -317,6 +349,8 @@ const App = {
     T.pago = p; pintarTicket();
   },
   pagador(i) { const n = S.pagadores[i]; S.ticket.pagador = S.ticket.pagador === n ? '' : n; pintarTicket(); },
+  toggleNuevo() { const T = S.ticket; T.nuevo = !T.nuevo; if (!T.nuevo) T.canal = ''; pintarTicket(); },
+  canal(i) { const n = S.canales[i]; S.ticket.canal = S.ticket.canal === n ? '' : n; pintarTicket(); },
   toggleFactura() { S.ticket.factura = !S.ticket.factura; pintarTicket(); },
   vaciar() { S.ticket = nuevoTicket(S.ticket.fecha); pintarTicket(); },
   guardar() {
@@ -327,17 +361,17 @@ const App = {
     if (T.editId) {
       op = S.ops[T.editId]; previo = JSON.parse(JSON.stringify(op));
       const fechaCobro = T.pago === 'Pendiente' ? '' : (op.pago === T.pago && op.fechaCobro ? op.fechaCobro : op.fecha);
-      Object.assign(op, { lineas, pago: T.pago, factura: T.factura, pagador: T.pago === 'Pendiente' || op.pagador ? T.pagador : '', fechaCobro, v: (op.v || 0) + 1 });
+      Object.assign(op, { lineas, pago: T.pago, factura: T.factura, pagador: T.pago === 'Pendiente' || op.pagador ? T.pagador : '', nuevo: T.nuevo, canal: T.nuevo ? T.canal : '', fechaCobro, v: (op.v || 0) + 1 });
     } else {
       const fecha = T.fecha || hoyStr(), hora = horaStr();
       const id = fecha.replace(/-/g, '') + '-' + hora.replace(':', '') + '-' + Math.random().toString(36).slice(2, 7);
-      op = { id, fecha, hora, lineas, pago: T.pago, factura: T.factura, pagador: T.pago === 'Pendiente' ? T.pagador : '', fechaCobro: T.pago === 'Pendiente' ? '' : fecha, v: 1, sv: 0, creado: Date.now() };
+      op = { id, fecha, hora, lineas, pago: T.pago, factura: T.factura, pagador: T.pago === 'Pendiente' ? T.pagador : '', nuevo: T.nuevo, canal: T.nuevo ? T.canal : '', fechaCobro: T.pago === 'Pendiente' ? '' : fecha, v: 1, sv: 0, creado: Date.now() };
       S.ops[id] = op;
     }
     if (T.pago !== 'Pendiente') S.ultimoPago = T.pago;
     guardarEstado();
     const total = totalLineas(lineas), fechaVolver = T.editId ? null : T.fecha;
-    hecho(eur(total), etPago(T.pago) + (T.pagador && T.pago === 'Pendiente' ? ' · ' + T.pagador : '') + (T.factura ? ' · con factura' : '') + (T.editId ? ' · corregido' : ''));
+    hecho(eur(total), etPago(T.pago) + (T.pagador && T.pago === 'Pendiente' ? ' · ' + T.pagador : '') + (T.factura ? ' · con factura' : '') + (T.nuevo ? ' · nuevo' + (T.canal ? ' (' + T.canal + ')' : '') : '') + (T.editId ? ' · corregido' : ''));
     const eraEdicion = !!T.editId;
     S.ticket = nuevoTicket(fechaVolver);
     pintar();
@@ -351,7 +385,7 @@ const App = {
   },
   editar(id) {
     const o = S.ops[id];
-    S.ticket = { lineas: o.lineas.map((l) => ({ ...l })), pago: o.pago, factura: !!o.factura, pagador: o.pagador || '', editId: id, fecha: o.fecha };
+    S.ticket = { lineas: o.lineas.map((l) => ({ ...l })), pago: o.pago, factura: !!o.factura, pagador: o.pagador || '', nuevo: !!o.nuevo, canal: o.canal || '', editId: id, fecha: o.fecha };
     App.ir('cobrar');
   },
   cancelarEdicion() { S.ticket = nuevoTicket(); App.ir('hoy'); },
@@ -422,9 +456,9 @@ const App = {
   },
   sincronizar, actualizarTarifas,
   exportar() {
-    const filas = [['ID operación', 'Fecha', 'Hora', 'Servicio', 'Cantidad', 'Precio unidad', 'Importe', 'Forma de pago', 'Factura', 'Pagador', 'Fecha de cobro', 'Eliminado', 'Enviado']];
+    const filas = [['ID operación', 'Fecha', 'Hora', 'Servicio', 'Cantidad', 'Precio unidad', 'Importe', 'Forma de pago', 'Factura', 'Pagador', 'Fecha de cobro', 'Paciente nuevo', 'Cómo nos conoció', 'Eliminado', 'Enviado']];
     Object.values(S.ops).sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)).forEach((o) =>
-      o.lineas.forEach((l) => filas.push([o.id, o.fecha, o.hora, l.servicio, l.cantidad, String(l.precio).replace('.', ','), String(l.precio * l.cantidad).replace('.', ','), o.pago, o.factura ? 'Sí' : 'No', o.pagador || '', o.fechaCobro || '', o.eliminada ? 'Sí' : 'No', o.v === o.sv ? 'Sí' : 'No'])));
+      o.lineas.forEach((l) => filas.push([o.id, o.fecha, o.hora, l.servicio, l.cantidad, String(l.precio).replace('.', ','), String(l.precio * l.cantidad).replace('.', ','), o.pago, o.factura ? 'Sí' : 'No', o.pagador || '', o.fechaCobro || '', o.nuevo ? 'Sí' : 'No', o.nuevo ? (o.canal || 'Sin indicar') : '', o.eliminada ? 'Sí' : 'No', o.v === o.sv ? 'Sí' : 'No'])));
     const csv = '\ufeff' + filas.map((f) => f.map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(';')).join('\n');
     const nombre = 'caja-clinica-' + hoyStr() + '.csv';
     const file = new File([csv], nombre, { type: 'text/csv' });
