@@ -1,8 +1,9 @@
 /* Caja Clínica · Clínica Podológica Fernández Vega
  * Registro rápido de cobros. Funciona sin conexión: todo se guarda primero en el
- * iPhone y se envía a la hoja de Google cuando hay Internet. Sin datos de pacientes. */
+ * iPhone y se envía a la hoja de Google cuando hay Internet. Sin nombres de pacientes:
+ * en los bonos solo se guarda el nº de historia y las iniciales. */
 'use strict';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const PAGOS = [['Efectivo', 'Efectivo'], ['Tarjeta', 'Tarjeta'], ['Transferencia/Bizum', 'Transf. / Bizum'], ['Pendiente', 'Pendiente']];
 const CANALES_INICIALES = ['Familia o amigo', 'Boca a boca (otro paciente)', 'Google o internet', 'Pasaba por delante', 'Médico o enfermera',
   'Otro profesional (fisio, peluquera…)', 'Residencia o domicilio', 'Peregrino', 'Redes sociales', 'Otro'];
@@ -48,6 +49,7 @@ const S = {
   pedidosMat: leer('pedidosMat', {}),
   ajustesMat: leer('ajustesMat', {}),
   matFiltro: 'pedir', matBuscar: '', matInventario: false, recibir: null, matError: null,
+  bonosSrv: leer('bonosSrv', null), bonoBuscar: '', bonosError: null,
   error: null,
   sincronizando: false,
   vista: 'cobrar',
@@ -102,16 +104,17 @@ function pintarCabecera() {
 function pintarGrid() {
   const cuenta = {};
   S.ticket.lineas.forEach((l) => (cuenta[l.servicio] = (cuenta[l.servicio] || 0) + l.cantidad));
-  $('grid').innerHTML = S.tarifas.map((t, i) =>
+  const nAct = bonosActuales().filter((b) => b.estado === 'Activo').length;
+  $('grid').innerHTML = `<button class="srv bono" onclick="App.usarBono()"><b>Quiropodia con bono</b><span>${nAct ? nAct + (nAct === 1 ? ' bono activo' : ' bonos activos') : 'Descuenta una sesión'}</span>${cuenta['Quiropodia (bono)'] ? `<i class="n">${cuenta['Quiropodia (bono)']}</i>` : ''}</button>` + S.tarifas.map((t, i) =>
     `<button class="srv" onclick="App.anadir(${i})"><b>${esc(t.nombre)}</b><span>${t.precio != null ? eur(t.precio) + (t.porCantidad ? ' / paciente' : '') : 'Importe libre'}</span>${cuenta[t.nombre] ? `<i class="n">${cuenta[t.nombre]}</i>` : ''}</button>`).join('');
 }
 
 function pintarTicket() {
   const T = S.ticket;
   $('ticket').innerHTML = T.lineas.length ? T.lineas.map((l, i) => `
-    <div class="ln"><div class="nm">${esc(l.servicio)}</div>
-      <button class="q" onclick="App.cant(${i},-1)">−</button><span class="qv">${l.cantidad}</span><button class="q" onclick="App.cant(${i},1)">+</button>
-      <button class="pr ${l.precio == null ? 'falta' : ''}" onclick="App.editarPrecio(${i})">${l.precio == null ? 'Importe' : eur(l.precio * l.cantidad)}</button>
+    <div class="ln"><div class="nm">${esc(nombreLinea(l))}</div>
+      ${l.bono ? '<span class="bq">1</span>' : `<button class="q" onclick="App.cant(${i},-1)">−</button><span class="qv">${l.cantidad}</span><button class="q" onclick="App.cant(${i},1)">+</button>`}
+      <button class="pr ${l.precio == null ? 'falta' : ''}" ${l.bono ? 'disabled' : `onclick="App.editarPrecio(${i})"`}>${l.precio == null ? 'Importe' : eur(l.precio * l.cantidad)}</button>
       <button class="x" onclick="App.quitar(${i})" aria-label="Quitar">✕</button></div>`).join('')
     : '<div class="vacio">Toca un servicio para empezar</div>';
   $('pagos').innerHTML = PAGOS.map(([p, et]) => `<button class="seg ${T.pago === p ? 'on' : ''} ${p === 'Pendiente' ? 'pend' : ''}" onclick="App.pago('${p}')">${et}</button>`).join('');
@@ -172,7 +175,7 @@ function pintarHoy() {
   </div>
   <div class="card"><h3>Cobros (${ops.length})</h3>${ops.length ? ops.map((o) => `
     <div class="op" onclick="App.editar('${o.id}')"><div class="h">${o.hora}</div>
-      <div class="s">${esc(o.lineas.map((l) => (l.cantidad > 1 ? l.cantidad + ' × ' : '') + l.servicio).join(' + '))}<small>${o.pago === 'Pendiente' ? '<b style="color:#B06000">Pendiente de cobro</b>' : etPago(o.pago)}${o.pagador ? ' · ' + esc(o.pagador) : ''}${o.factura ? ' · con factura' : ''}${o.nuevo ? ' · <b style="color:#1D6FA5">nuevo</b> (' + esc(o.canal || 'sin indicar') + ')' : ''}${o.pago !== 'Pendiente' && o.fechaCobro && o.fechaCobro !== o.fecha ? ' · cobrado el ' + fechaBonita(o.fechaCobro) : ''}</small></div>
+      <div class="s">${esc(o.lineas.map((l) => (l.cantidad > 1 ? l.cantidad + ' × ' : '') + nombreLinea(l)).join(' + '))}<small>${o.pago === 'Pendiente' ? '<b style="color:#B06000">Pendiente de cobro</b>' : etPago(o.pago)}${o.pagador ? ' · ' + esc(o.pagador) : ''}${o.factura ? ' · con factura' : ''}${o.nuevo ? ' · <b style="color:#1D6FA5">nuevo</b> (' + esc(o.canal || 'sin indicar') + ')' : ''}${o.pago !== 'Pendiente' && o.fechaCobro && o.fechaCobro !== o.fecha ? ' · cobrado el ' + fechaBonita(o.fechaCobro) : ''}</small></div>
       <div><div class="i">${eur(totalLineas(o.lineas))}</div><div class="st">${o.v === o.sv ? '✓ enviado' : '⏳ pendiente'}</div></div></div>`).join('')
     : '<div class="vacio">Sin cobros este día</div>'}
     ${ops.length ? '<div class="peq" style="margin-top:8px">Toca un cobro para corregirlo o eliminarlo.</div>' : ''}</div>
@@ -229,6 +232,7 @@ function pintar() {
   if (S.vista === 'hoy') pintarHoy();
   if (S.vista === 'ajustes') pintarAjustes();
   if (S.vista === 'material') pintarMaterial();
+  if (S.vista === 'bonos') pintarBonos();
 }
 
 /* ---------- teclado numérico ---------- */
@@ -284,7 +288,8 @@ async function sincronizar(manual) {
       body: JSON.stringify({ action: 'sync', key: S.cfg.key, ops: ops.map(opParaEnviar), cierres, fechaResumen: S.vista === 'hoy' ? S.diaVista : hoyStr(),
         movs: movs.map((m) => ({ id: m.id, v: m.v, fecha: m.fecha, prod: m.prod, nombre: m.nombre, tipo: m.tipo, cant: m.cant, eliminada: !!m.eliminada })),
         pedidos: pedidos.map((p) => ({ id: p.id, v: p.v, fecha: p.fecha, prov: p.prov, num: p.num, total: p.total, promo: p.promo, eliminada: !!p.eliminada, lineas: p.lineas })),
-        ajustes: ajustes.map((a) => ({ prod: a.prod, v: a.v, min: a.min, obj: a.obj })), material: pideMat }),
+        ajustes: ajustes.map((a) => ({ prod: a.prod, v: a.v, min: a.min, obj: a.obj })), material: pideMat,
+        bonos: !S.bonosSrv || S.vista === 'bonos' || ops.some((o) => o.lineas.some((l) => l.bono)) }),
     });
     const j = await res.json();
     if (!j.ok) throw new Error(j.error || 'Error del servidor');
@@ -299,6 +304,8 @@ async function sincronizar(manual) {
       // lo ya enviado está incluido en la foto del servidor: se limpia del iPhone
       [S.movs, S.pedidosMat, S.ajustesMat].forEach((o) => Object.keys(o).forEach((k) => { if (o[k].v === o[k].sv) delete o[k]; }));
     } else if (j.material) S.matError = j.material.error;
+    if (j.bonos && j.bonos.ok) { S.bonosSrv = j.bonos.bonos; S.bonosError = null; escribir('bonosSrv', S.bonosSrv); }
+    else if (j.bonos) S.bonosError = j.bonos.error;
     guardarMat();
     S.ultimaSync = Date.now(); S.error = null;
     guardarEstado();
@@ -315,7 +322,7 @@ async function sincronizar(manual) {
 function opParaEnviar(o) {
   return { id: o.id, v: o.v, fecha: o.fecha, hora: o.hora, pago: o.pago, factura: !!o.factura, eliminada: !!o.eliminada,
     pagador: o.pagador || '', nuevo: !!o.nuevo, canal: o.nuevo ? (o.canal || 'Sin indicar') : '', fechaCobro: o.pago === 'Pendiente' ? '' : (o.fechaCobro || o.fecha),
-    lineas: o.lineas.map((l) => ({ servicio: l.servicio, cantidad: l.cantidad, precio: l.precio })) };
+    lineas: o.lineas.map((l) => (l.bono ? { servicio: l.servicio, cantidad: 1, precio: l.precio, bono: l.bono } : { servicio: l.servicio, cantidad: l.cantidad, precio: l.precio })) };
 }
 async function actualizarTarifas(manual) {
   if (!S.cfg.url || !S.cfg.key || !navigator.onLine) { if (manual) toast('Sin conexión con la hoja'); return; }
@@ -607,28 +614,190 @@ const AppMat = {
   },
 };
 
+/* ====================== BONOS ====================== */
+const BONO_MESES = 12;
+const sesionesTarifa = (nombre) => { const m = /^bono (\d+)/i.exec(nombre || ''); return m ? Number(m[1]) : 0; };
+const nombreLinea = (l) => (l.bono ? (l.bono.accion === 'Venta' ? l.servicio + ' · ' + l.bono.num : 'Quiropodia (bono ' + l.bono.num + ')') : l.servicio);
+function sumaMeses(txt, n) {
+  const [y, m, d] = txt.split('-').map(Number); let f = new Date(y, m - 1 + n, d);
+  if (f.getDate() !== d) f = new Date(y, m + n, 0);
+  return fechaStr(f);
+}
+const fechaCorta = (s) => { if (!s) return '—'; const [y, m, d] = s.split('-').map(Number); return d + ' ' + MESES[m - 1] + ' ' + y; };
+/** Bonos del servidor + lo que este iPhone ha cambiado (cada cobro del iPhone manda sobre sus propias líneas). */
+function bonosActuales() {
+  const mapa = {};
+  (S.bonosSrv || []).forEach((b) => (mapa[b.num] = { ...b, usos: (b.usos || []).slice() }));
+  const ops = Object.values(S.ops);
+  ops.forEach((o) => {
+    Object.values(mapa).forEach((b) => { b.usos = b.usos.filter((u) => u.op !== o.id); if (b.opVenta === o.id) b.opVenta = ''; });
+  });
+  ops.forEach((o) => {
+    if (o.eliminada) return;
+    o.lineas.forEach((l) => {
+      if (!l.bono || !l.bono.num) return;
+      const b = mapa[l.bono.num] || (mapa[l.bono.num] = { num: l.bono.num, hist: '', ini: '', ses: 0, compra: '', precio: 0, pago: '', opVenta: '', usos: [] });
+      if (l.bono.accion === 'Venta') Object.assign(b, { hist: l.bono.hist, ini: l.bono.ini, ses: l.bono.ses, compra: o.fecha, precio: l.precio, pago: o.pago, opVenta: o.id });
+      else b.usos.push({ op: o.id, fecha: o.fecha });
+    });
+  });
+  const hoy = hoyStr();
+  return Object.values(mapa).filter((b) => b.opVenta || b.usos.length).map((b) => {
+    b.usos.sort((a, c) => a.fecha.localeCompare(c.fecha));
+    b.cad = b.compra ? sumaMeses(b.compra, BONO_MESES) : '';
+    b.usadas = b.usos.length; b.quedan = b.ses - b.usadas;
+    b.estado = !b.opVenta ? 'Sin venta registrada' : b.quedan <= 0 ? 'Agotado' : b.cad && b.cad < hoy ? 'Caducado' : 'Activo';
+    b.diasCad = b.cad ? matDias(hoy, b.cad) : null;
+    return b;
+  }).sort((a, b) => a.num.localeCompare(b.num));
+}
+function siguienteNumBono() {
+  let max = 0;
+  const ver = (n) => { const m = /^B-?(\d+)$/.exec(n || ''); if (m) max = Math.max(max, Number(m[1])); };
+  (S.bonosSrv || []).forEach((b) => ver(b.num));
+  Object.values(S.ops).forEach((o) => o.lineas.forEach((l) => l.bono && ver(l.bono.num)));
+  S.ticket.lineas.forEach((l) => l.bono && ver(l.bono.num));
+  return 'B-' + String(max + 1).padStart(3, '0');
+}
+const filaBono = (b, clic) => `<div class="bn ${b.estado === 'Activo' ? '' : 'off'}" onclick="${clic}('${b.num}')">
+  <div class="bt"><b>${esc(b.num)} · nº ${esc(b.hist || '?')}${b.ini ? ' · ' + esc(b.ini) : ''}</b><small>${b.estado === 'Activo' ? 'Caduca el ' + fechaCorta(b.cad) + (b.diasCad <= 30 ? ' · <b class="w">en ' + b.diasCad + (b.diasCad === 1 ? ' día' : ' días') + '</b>' : '') : esc(b.estado) + (b.estado === 'Caducado' ? ' el ' + fechaCorta(b.cad) : '')}</small></div>
+  <span class="bq ${b.quedan <= 1 && b.estado === 'Activo' ? 'w' : ''}">${Math.max(0, b.quedan)}/${b.ses}</span></div>`;
+function buscaBonos(lista, q) {
+  q = (q || '').toLowerCase().replace(/\s|\./g, '');
+  return !q ? lista : lista.filter((b) => (b.num + b.hist + b.ini).toLowerCase().replace(/\s|\.|-/g, '').includes(q.replace(/-/g, '')));
+}
+function pintarBonos() {
+  const v = $('v-bonos'), todos = bonosActuales(), act = todos.filter((b) => b.estado === 'Activo');
+  const avisos = act.filter((b) => b.diasCad <= 30 || b.quedan === 1);
+  const q = S.bonoBuscar || '';
+  let h = '';
+  if (S.bonosSrv === null && !todos.length) h += `<div class="aviso">${!S.cfg.url ? 'Conecta la app con la hoja en Ajustes.' : S.bonosError ? esc(S.bonosError) : 'Cargando los bonos…'} Si es la primera vez, en la hoja ejecuta <b>Clínica › Instalar bonos</b>.</div>`;
+  if (avisos.length) h += `<div class="card" style="border-left:4px solid #E09000"><h3 style="color:#B06000">Para ofrecer renovar (${avisos.length})</h3>${avisos.map((b) => filaBono(b, 'App.fichaBono')).join('')}
+    <div class="peq" style="margin-top:6px">Bonos con una sola sesión o que caducan en 30 días o menos.</div></div>`;
+  const lista = buscaBonos(q ? todos : act, q);
+  h += `<div class="card"><h3>${q ? 'Resultados' : 'Bonos activos (' + act.length + ')'}</h3>
+    <input type="text" id="b-buscar" placeholder="Buscar por nº de historia, iniciales o nº de bono" value="${esc(q)}" oninput="App.bonoBuscar(this.value)" autocomplete="off">
+    <div id="b-lista" style="margin-top:6px">${lista.length ? lista.map((b) => filaBono(b, 'App.fichaBono')).join('') : '<div class="vacio">' + (q ? 'Ningún bono coincide' : 'Aún no hay bonos activos') + '</div>'}</div>
+    <div class="peq" style="margin-top:8px">Para vender un bono: pestaña Cobrar › «Bono 5 quiropodias» o «Bono 10 quiropodias». Para gastar una sesión: Cobrar › «Quiropodia con bono».</div></div>`;
+  const viejos = todos.filter((b) => b.estado !== 'Activo');
+  if (viejos.length && !q) h += `<div class="card"><details><summary class="sm">Terminados o caducados (${viejos.length})</summary>${viejos.map((b) => filaBono(b, 'App.fichaBono')).join('')}</details></div>`;
+  const pend = act.reduce((a, b) => a + (b.ses ? b.precio / b.ses * b.quedan : 0), 0);
+  if (act.length) h += `<div class="card"><h3>Resumen</h3><div class="kv"><span>Bonos activos</span><b>${act.length}</b></div>
+    <div class="kv"><span>Sesiones pendientes de dar</span><b>${act.reduce((a, b) => a + b.quedan, 0)}</b></div>
+    <div class="kv"><span>Valor de esas sesiones</span><b>${eur(pend)}</b></div>
+    <div class="peq">Es dinero ya cobrado por sesiones que aún debes. El detalle está en la pestaña «Bonos» de la hoja.</div></div>`;
+  v.innerHTML = h;
+}
+function dlgInfo(titulo, html) {
+  $('dlg-t').textContent = titulo; $('dlg-c').innerHTML = html;
+  $('dlg-si').style.display = 'none'; $('dlg-no').textContent = 'Cerrar';
+  $('dlg-no').onclick = () => cerrarDlg();
+  $('dlg').showModal();
+}
+function cerrarDlg() { $('dlg').close(); $('dlg-si').style.display = ''; $('dlg-no').textContent = 'Cancelar'; }
+
+const AppBonos = {
+  bonoBuscar(t) {
+    S.bonoBuscar = t; const todos = bonosActuales();
+    const l = buscaBonos(t ? todos : todos.filter((b) => b.estado === 'Activo'), t);
+    $('b-lista').innerHTML = l.length ? l.map((b) => filaBono(b, 'App.fichaBono')).join('') : '<div class="vacio">Ningún bono coincide</div>';
+  },
+  fichaBono(num) {
+    const b = bonosActuales().find((x) => x.num === num); if (!b) return;
+    dlgInfo('Bono ' + b.num, `<div class="peq">Nº de historia ${esc(b.hist || '?')}${b.ini ? ' · ' + esc(b.ini) : ''}</div>
+      <div class="kv"><span>Estado</span><b>${esc(b.estado)}</b></div>
+      <div class="kv"><span>Sesiones</span><b>${b.usadas} usadas · quedan ${Math.max(0, b.quedan)} de ${b.ses}</b></div>
+      <div class="kv"><span>Comprado</span><b>${fechaCorta(b.compra)} · ${eur(b.precio)}</b></div>
+      <div class="kv"><span>Caduca</span><b>${fechaCorta(b.cad)}</b></div>
+      <div class="peq" style="margin-top:8px">Sesiones usadas</div>
+      ${b.usos.length ? b.usos.map((u, i) => `<div class="kv"><span>${i + 1}ª</span><b>${fechaBonita(u.fecha)} ${u.fecha.slice(0, 4)}</b></div>`).join('') : '<div class="vacio">Ninguna todavía</div>'}
+      ${b.estado === 'Activo' ? `<button class="btn verde" onclick="App.elegirBono('${b.num}')">Usar una sesión ahora</button>` : ''}`);
+  },
+  usarBono() {
+    if (S.ticket.lineas.some((l) => l.bono && l.bono.accion === 'Uso')) { toast('Este cobro ya descuenta una sesión de bono'); return; }
+    const lista = bonosActuales().filter((b) => b.estado === 'Activo' || b.estado === 'Caducado');
+    dlgInfo('¿De qué bono?', `<input type="text" id="bp-buscar" placeholder="Nº de historia, iniciales o nº de bono" autocomplete="off" oninput="App.filtrarPicker(this.value)">
+      <div id="bp-lista" style="max-height:46vh;overflow:auto;margin-top:6px">${lista.length ? lista.map((b) => filaBono(b, 'App.elegirBono')).join('') : '<div class="vacio">No hay bonos activos. Véndelo primero con «Bono 5» o «Bono 10».</div>'}</div>`);
+  },
+  filtrarPicker(t) {
+    const l = buscaBonos(bonosActuales().filter((b) => b.estado === 'Activo' || b.estado === 'Caducado'), t);
+    $('bp-lista').innerHTML = l.length ? l.map((b) => filaBono(b, 'App.elegirBono')).join('') : '<div class="vacio">Ningún bono coincide</div>';
+  },
+  elegirBono(num, forzar) {
+    const b = bonosActuales().find((x) => x.num === num); if (!b) return;
+    if (b.quedan <= 0) { toast('El bono ' + num + ' no tiene sesiones'); return; }
+    if (b.estado === 'Caducado' && !forzar) {
+      cerrarDlg();
+      confirmar('Bono caducado', `El bono ${esc(num)} caducó el <b>${fechaCorta(b.cad)}</b> y le quedan ${b.quedan} sesiones. ¿Usarlo igualmente?`, () => App.elegirBono(num, true), 'Usar igualmente');
+      return;
+    }
+    if ($('dlg').open) cerrarDlg();
+    if (S.vista !== 'cobrar') App.ir('cobrar');
+    S.ticket.lineas.push({ servicio: 'Quiropodia (bono)', cantidad: 1, precio: 0, bono: { num, accion: 'Uso' } });
+    pintarTicket();
+    toast('Bono ' + num + ' · nº ' + b.hist + (b.ini ? ' · ' + b.ini : '') + ': tras esta, quedarán ' + (b.quedan - 1) + ' de ' + b.ses);
+  },
+  bonoHist(v) {
+    const h = (v || '').trim(), prev = h ? bonosActuales().filter((b) => b.hist === h) : [];
+    const ini = (prev.find((b) => b.ini) || {}).ini || '';
+    if (ini && !$('bv-ini').value) $('bv-ini').value = ini;
+    $('bv-prev').textContent = prev.length ? 'Este paciente ya ha tenido ' + (prev.length === 1 ? 'el bono ' : 'los bonos ') + prev.map((b) => b.num + ' (' + (b.estado === 'Activo' ? 'quedan ' + b.quedan : b.estado.toLowerCase()) + ')').join(', ') : '';
+  },
+  venderBono(i) {
+    const t = S.tarifas[i], ses = sesionesTarifa(t.nombre);
+    if (S.ticket.lineas.some((l) => l.bono && l.bono.accion === 'Venta')) { toast('Este cobro ya incluye la venta de un bono'); return; }
+    const num = siguienteNumBono();
+    $('dlg-t').textContent = t.nombre + ' · ' + num;
+    $('dlg-c').innerHTML = `<label>Nº de historia (QClinicas)</label><input type="text" id="bv-hist" inputmode="numeric" autocomplete="off" maxlength="12" oninput="App.bonoHist(this.value)">
+      <div id="bv-prev" class="peq" style="margin-top:4px"></div>
+      <label>Iniciales <span style="opacity:.75">(opcional, para reconocerlo)</span></label><input type="text" id="bv-ini" autocomplete="off" autocapitalize="characters" maxlength="6">
+      <label class="chk"><input type="checkbox" id="bv-usar" checked> Usar hoy la primera sesión</label>
+      <div class="peq">${ses} sesiones · ${t.precio != null ? eur(t.precio) : 'importe libre'} · válido ${BONO_MESES} meses (hasta el ${fechaCorta(sumaMeses(S.ticket.fecha || hoyStr(), BONO_MESES))}).</div>
+      <div id="bv-err" class="aviso" style="display:none"></div>`;
+    $('dlg-si').textContent = 'Añadir bono';
+    $('dlg-no').onclick = () => $('dlg').close();
+    $('dlg-si').onclick = () => {
+      const hist = $('bv-hist').value.trim().replace(/[^A-Za-z0-9-]/g, ''), ini = $('bv-ini').value.trim().toUpperCase().replace(/[^A-ZÁÉÍÓÚÑÜ]/g, '');
+      if (!hist) { $('bv-err').style.display = ''; $('bv-err').textContent = 'Escribe el nº de historia del paciente.'; return; }
+      $('dlg').close();
+      S.ticket.lineas.push({ servicio: t.nombre, cantidad: 1, precio: t.precio, bono: { num, accion: 'Venta', hist, ini, ses } });
+      if ($('bv-usar').checked) S.ticket.lineas.push({ servicio: 'Quiropodia (bono)', cantidad: 1, precio: 0, bono: { num, accion: 'Uso' } });
+      pintarTicket();
+      if (t.precio == null) App.editarPrecio(S.ticket.lineas.findIndex((l) => l.bono && l.bono.accion === 'Venta'));
+    };
+    $('dlg').showModal();
+    setTimeout(() => $('bv-hist').focus(), 50);
+  },
+};
+
 /* ---------- acciones ---------- */
 const App = {
   ir(v) {
     S.vista = v; if (v !== 'ajustes') S.msgAjustes = '';
     document.querySelectorAll('.view').forEach((x) => x.classList.toggle('on', x.id === 'v-' + v));
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
-    if (v === 'hoy' || v === 'material') sincronizar(false);
+    if (v === 'hoy' || v === 'material' || v === 'bonos') sincronizar(false);
     if (v !== 'material') S.recibir = null;
     pintar();
   },
   anadir(i) {
     const t = S.tarifas[i], L = S.ticket.lineas;
+    if (sesionesTarifa(t.nombre)) return App.venderBono(i);
     const ex = L.findIndex((l) => l.servicio === t.nombre);
     if (ex >= 0 && t.precio != null) { L[ex].cantidad++; pintarTicket(); return; }
     L.push({ servicio: t.nombre, cantidad: 1, precio: t.precio });
     pintarTicket();
     if (t.precio == null) App.editarPrecio(L.length - 1);
   },
-  cant(i, d) { const l = S.ticket.lineas[i]; l.cantidad = Math.max(1, l.cantidad + d); pintarTicket(); },
-  quitar(i) { S.ticket.lineas.splice(i, 1); pintarTicket(); },
+  cant(i, d) { const l = S.ticket.lineas[i]; if (l.bono) return; l.cantidad = Math.max(1, l.cantidad + d); pintarTicket(); },
+  quitar(i) {
+    const L = S.ticket.lineas, l = L[i];
+    L.splice(i, 1);
+    if (l.bono && l.bono.accion === 'Venta') S.ticket.lineas = L.filter((x) => !(x.bono && x.bono.num === l.bono.num));
+    pintarTicket();
+  },
   editarPrecio(i) {
-    const l = S.ticket.lineas[i];
+    const l = S.ticket.lineas[i]; if (l.bono && l.bono.accion === 'Uso') return;
     kbAbrir(l.servicio + (l.cantidad > 1 ? ' · precio por unidad' : ''), l.precio, (v) => { l.precio = v; pintarTicket(); });
   },
   kbTecla(t) {
@@ -654,7 +823,7 @@ const App = {
   guardar() {
     const T = S.ticket;
     if (!T.lineas.length || T.lineas.some((l) => l.precio == null)) return;
-    const lineas = T.lineas.map((l) => ({ servicio: l.servicio, cantidad: l.cantidad, precio: l.precio }));
+    const lineas = T.lineas.map((l) => (l.bono ? { servicio: l.servicio, cantidad: 1, precio: l.precio, bono: { ...l.bono } } : { servicio: l.servicio, cantidad: l.cantidad, precio: l.precio }));
     let op, previo = null;
     if (T.editId) {
       op = S.ops[T.editId]; previo = JSON.parse(JSON.stringify(op));
@@ -673,7 +842,9 @@ const App = {
     const eraEdicion = !!T.editId;
     S.ticket = nuevoTicket(fechaVolver);
     pintar();
-    toast(eraEdicion ? 'Cobro corregido' : 'Cobro guardado · ' + eur(total), () => {
+    const bl = lineas.find((l) => l.bono), bAhora = bl ? bonosActuales().find((b) => b.num === bl.bono.num) : null;
+    const txtBono = bAhora ? ' · bono ' + bAhora.num + ': quedan ' + bAhora.quedan + ' de ' + bAhora.ses : '';
+    toast((eraEdicion ? 'Cobro corregido' : 'Cobro guardado · ' + eur(total)) + txtBono, () => {
       if (previo) { S.ops[op.id] = Object.assign(previo, { v: op.v + 1, sv: op.sv }); }
       else { op.eliminada = true; op.v++; }
       guardarEstado(); pintar(); sincronizar(false); toast('Deshecho');
@@ -683,7 +854,7 @@ const App = {
   },
   editar(id) {
     const o = S.ops[id];
-    S.ticket = { lineas: o.lineas.map((l) => ({ ...l })), pago: o.pago, factura: !!o.factura, pagador: o.pagador || '', nuevo: !!o.nuevo, canal: o.canal || '', editId: id, fecha: o.fecha };
+    S.ticket = { lineas: o.lineas.map((l) => ({ ...l, bono: l.bono ? { ...l.bono } : undefined })), pago: o.pago, factura: !!o.factura, pagador: o.pagador || '', nuevo: !!o.nuevo, canal: o.canal || '', editId: id, fecha: o.fecha };
     App.ir('cobrar');
   },
   cancelarEdicion() { S.ticket = nuevoTicket(); App.ir('hoy'); },
@@ -754,9 +925,9 @@ const App = {
   },
   sincronizar, actualizarTarifas,
   exportar() {
-    const filas = [['ID operación', 'Fecha', 'Hora', 'Servicio', 'Cantidad', 'Precio unidad', 'Importe', 'Forma de pago', 'Factura', 'Pagador', 'Fecha de cobro', 'Paciente nuevo', 'Cómo nos conoció', 'Eliminado', 'Enviado']];
+    const filas = [['ID operación', 'Fecha', 'Hora', 'Servicio', 'Cantidad', 'Precio unidad', 'Importe', 'Forma de pago', 'Factura', 'Pagador', 'Fecha de cobro', 'Paciente nuevo', 'Cómo nos conoció', 'Nº bono', 'Bono', 'Eliminado', 'Enviado']];
     Object.values(S.ops).sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora)).forEach((o) =>
-      o.lineas.forEach((l) => filas.push([o.id, o.fecha, o.hora, l.servicio, l.cantidad, String(l.precio).replace('.', ','), String(l.precio * l.cantidad).replace('.', ','), o.pago, o.factura ? 'Sí' : 'No', o.pagador || '', o.fechaCobro || '', o.nuevo ? 'Sí' : 'No', o.nuevo ? (o.canal || 'Sin indicar') : '', o.eliminada ? 'Sí' : 'No', o.v === o.sv ? 'Sí' : 'No'])));
+      o.lineas.forEach((l) => filas.push([o.id, o.fecha, o.hora, l.servicio, l.cantidad, String(l.precio).replace('.', ','), String(l.precio * l.cantidad).replace('.', ','), o.pago, o.factura ? 'Sí' : 'No', o.pagador || '', o.fechaCobro || '', o.nuevo ? 'Sí' : 'No', o.nuevo ? (o.canal || 'Sin indicar') : '', l.bono ? l.bono.num : '', l.bono ? l.bono.accion : '', o.eliminada ? 'Sí' : 'No', o.v === o.sv ? 'Sí' : 'No'])));
     const csv = '\ufeff' + filas.map((f) => f.map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(';')).join('\n');
     const nombre = 'caja-clinica-' + hoyStr() + '.csv';
     const file = new File([csv], nombre, { type: 'text/csv' });
@@ -764,7 +935,7 @@ const App = {
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = nombre; a.click(); }
   },
 };
-Object.assign(App, AppMat);
+Object.assign(App, AppMat, AppBonos);
 window.App = App;
 
 /* ---------- arranque ---------- */
